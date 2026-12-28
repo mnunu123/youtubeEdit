@@ -16,7 +16,7 @@ AI 에이전트 여섯이 영상을 편집하는 모습을 실시간으로 보�
 
 ## 설치
 
-1. [Releases](../../releases)에서 `youtubeEdit-Setup-버전.exe`를 받아 실행합니다. 관리자 권한은 필요 없습니다.
+1. `youtubeEdit-Setup-버전.exe`를 실행합니다. 관리자 권한은 필요 없습니다. 설치 파일은 [Releases](../../releases)에 올립니다. 아직 없으면 깃허브에 로그인한 다음 [Actions](../../actions)의 '윈도우 설치 파일' 결과에서 받을 수 있습니다.
 2. "Windows의 PC 보호" 창이 뜨면 **추가 정보**, **실행**을 누릅니다. 개인이 만든 프로그램이라 서명 인증서가 없어서 뜨는 창입니다.
 3. 에이전트는 이 컴퓨터에 설치된 [Claude Code](https://claude.com/claude-code)로 일합니다. 없으면 PowerShell에서 `winget install Anthropic.ClaudeCode`로 설치하고 로그인합니다. Claude 유료 구독이 필요하고, 에이전트가 일한 만큼 그 구독의 사용량을 씁니다.
 

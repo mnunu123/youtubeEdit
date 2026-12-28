@@ -8,15 +8,17 @@ import { capture } from '../server/proc.js';
 import { pickFiles, pickFolder } from '../server/windows.js';
 
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
-const powershell = async (script) => (await capture('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', '-'], { input: `[Console]::OutputEncoding=[Text.Encoding]::UTF8\n${script}\n`, timeoutMs: 60000 })).stdout.trim();
+// 한글은 환경 변수로 넘긴다. 표준 입력으로 넘기면 윈도우 PowerShell이 다른 글자로 읽는다
+const powershell = async (script, env = {}) => (await capture('powershell.exe', ['-NoProfile', '-NonInteractive', '-STA', '-Command', '-'], { input: `[Console]::OutputEncoding=[Text.Encoding]::UTF8\n${script}\n`, env, timeoutMs: 60000 })).stdout.trim();
 /** 창이 뜨면 글쇠를 누른다 */
 async function press(title, keys) {
   for (let i = 0; i < 40; i += 1) {
-    const got = await powershell(`Add-Type -AssemblyName System.Windows.Forms\n$shell = New-Object -ComObject WScript.Shell\nif ($shell.AppActivate($env:YTE_WANT)) { Start-Sleep -Milliseconds 900; [System.Windows.Forms.SendKeys]::SendWait($env:YTE_KEYS); 'ok' }`.replace('$env:YTE_WANT', `'${title}'`).replace('$env:YTE_KEYS', `'${keys}'`));
+    const got = await powershell('Add-Type -AssemblyName System.Windows.Forms\n$shell = New-Object -ComObject WScript.Shell\nif ($shell.AppActivate($env:YTE_WANT)) { Start-Sleep -Milliseconds 900; [System.Windows.Forms.SendKeys]::SendWait($env:YTE_KEYS); "ok" }', { YTE_WANT: title, YTE_KEYS: keys });
     if (got.includes('ok')) return;
     await wait(500);
   }
-  throw new Error(`"${title}" 창이 뜨지 않았습니다`);
+  const open = await powershell('Get-Process | Where-Object { $_.MainWindowTitle } | ForEach-Object { $_.ProcessName + ": " + $_.MainWindowTitle }');
+  throw new Error(`"${title}" 창이 뜨지 않았습니다. 지금 떠 있는 창:\n${open}`);
 }
 const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'yte'));
 const file = path.join(dir, 'clip.mp4');

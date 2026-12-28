@@ -69,6 +69,7 @@ export class Shelf {
   /** 이미 준비한 것을 찾고, 없는 것을 만든다 */
   prepare(media, { proxy = true } = {}) {
     if (media.lib) return;
+    if (media.hasAudio && !fs.existsSync(this.file(media, 'words.json'))) this.canHear(media).catch(() => {}); // 모델이 없다는 것은 기다리게 하지 않고 바로 알린다
     this.line = this.line.then(() => this.quick(media)).catch((error) => this.tell(media.id, { note: error.message }));
     if (proxy && media.kind === 'video') this.slow = this.slow.then(() => this.proxy(media)).catch((error) => this.tell(media.id, { note: error.message, step: null }));
   }
@@ -98,9 +99,9 @@ export class Shelf {
 
   /** 받아쓸 수 있는가. 모델이 없으면 조용히 건너뛰고, 모델을 받은 다음 다시 부른다 */
   async canHear(media) {
-    if (!(await this.ear.can())) { this.tell(media.id, { hearing: 'none' }); return false; }
-    if (!(await this.ear.ready())) { this.tell(media.id, { hearing: 'model' }); return false; }
-    return true;
+    const why = !(await this.ear.can()) ? 'none' : !(await this.ear.ready()) ? 'model' : '';
+    if (why && !this.state(media).words) this.tell(media.id, { hearing: why });
+    return !why;
   }
 
   /** 소리를 읽어 파형을 그리고 말을 받아 적는다. 두 시간짜리도 메모리를 조금만 쓰게 10분씩 끊어서 한다 */

@@ -77,7 +77,9 @@ function Film({ media }) {
   }, [strip, gear.peaks, spot]);
   const used = Object.values(S.project.items).some((item) => item.media === media.id);
   const drop = async (event) => { event.stopPropagation(); const { gone } = await call('DELETE', `/api/media/${media.id}`).catch((error) => { oops(error); return {}; }); if (gone?.length) toast(`재료와 함께 타임라인에서 ${gone.length}조각이 빠졌습니다.`); };
-  const step = gear.hearing > 0 && gear.hearing < 1 ? gear.hearing : gear.proxy > 0 && gear.proxy < 1 ? gear.proxy : null;
+  const hearing = gear.hearing > 0 && gear.hearing < 1;
+  const step = hearing ? gear.hearing : gear.step > 0 && gear.step < 1 ? gear.step : null;
+  const doing = gear.note || (media.kind === 'video' && !strip ? '훑어보는 중' : hearing ? '말을 받아 적는 중' : step !== null ? '미리보기를 준비하는 중' : '');
   return html`<div class="film" role="button" tabindex="0" data-media=${media.id} aria-pressed=${S.media === media.id} draggable="true"
     onClick=${() => set({ media: S.media === media.id ? '' : media.id, select: [] })} onDblClick=${() => place({ media: media.id }, 'main', null)}
     onKeyDown=${(e) => { if (e.key === 'Enter') place({ media: media.id }, 'main', null); }}
@@ -86,7 +88,7 @@ function Film({ media }) {
     <span class="pic"><canvas ref=${ref}></canvas></span>
     ${step !== null && html`<span class="bar"><i style=${{ width: `${step * 100}%` }}></i></span>`}
     <span class="cap"><span class="clip">${media.name}</span><span class="faint num">${media.dur ? minutes(media.dur) : '사진'}</span></span>
-    ${gear.note && html`<span class="busy">${gear.note}</span>`}
+    ${doing && html`<span class="busy">${doing}</span>`}
     <button class="btn small icon off" onClick=${drop} aria-label=${`${media.name} 빼기`} title=${used ? '재료에서 빼기. 타임라인에 놓은 것도 함께 빠집니다' : '재료에서 빼기'}>${icon('close')}</button>
   </div>`;
 }
@@ -127,7 +129,7 @@ function Script() {
     const model = gear.hearing === 'model';
     return html`<div class="drawer"><div class="empty">
       <b>${model ? '받아쓰기에 쓸 모델이 필요합니다' : gear.hearing === 'none' ? '받아쓰지 못했습니다' : '말을 받아 적는 중입니다'}</b>
-      ${model && html`<span>한 번만 받으면(239MB) 그다음부터는 이 컴퓨터 안에서 받아 적습니다. 영상이 밖으로 나가지 않습니다.</span>
+      ${model && html`<span>한 번만 받으면(239MB) 그다음부터는 이 컴퓨터 안에서 받아 적습니다.</span>
         ${S.ear.step > 0 && S.ear.step < 1 ? html`<div class="meter" style=${{ width: '100%' }}><i style=${{ width: `${S.ear.step * 100}%` }}></i></div>` : html`<button class="btn main" onClick=${() => post('/api/ear').then(() => set({ ear: { ...S.ear, step: 0.001 } }), oops)}>${icon('down')} 모델 받기</button>`}`}
       ${gear.hearing > 0 && gear.hearing < 1 && html`<div class="meter" style=${{ width: '100%' }}><i style=${{ width: `${gear.hearing * 100}%` }}></i></div>`}
     </div></div>`;
