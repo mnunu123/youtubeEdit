@@ -9,8 +9,9 @@ import { newProject, total } from '../shared/project.js';
 import { plan } from '../shared/sound.js';
 import { createCanvas, loadImage, toCanvas } from '../server/media/canvas.js';
 import { Eyes } from '../server/media/eyes.js';
-import { ffmpeg, grab, kindOf, probe } from '../server/media/ffmpeg.js';
+import { ffmpeg, grab, kindOf, probe, soundArgs } from '../server/media/ffmpeg.js';
 import { makeFilm } from '../server/media/film.js';
+import { mix } from '../server/media/mix.js';
 import { Shelf } from '../server/media/shelf.js';
 
 let dir;
@@ -120,6 +121,43 @@ test('필름띠와 미리보기용 영상을 만든다', async () => {
   const small = await probe(shelf.file(media, 'proxy.mp4'));
   assert.ok(Math.abs(small.dur - media.dur) < 0.1 && small.codec === 'h264');
   assert.ok((await shelf.still(media.key, 1)).length > 500, '목록에 쓸 작은 그림');
+});
+
+/** 소리가 나기 시작하는 시각들(초) */
+async function beeps(args) {
+  const raw = await grab([...args, '-ac', '1', '-ar', '48000', '-f', 'f32le', '-'], '소리를 읽는');
+  const x = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+  const list = [];
+  let last = -1e9;
+  for (let i = 0; i < x.length; i += 1) if (Math.abs(x[i]) > 0.1) { if (i - last > 4800) list.push(i / 48000); last = i; }
+  return list;
+}
+const close = (list, want, gap = 0.03) => assert.ok(list.length === want.length && want.every((t, i) => Math.abs(list[i] - t) <= gap), `${list.map((t) => t.toFixed(3))} ≠ ${want}`);
+
+test('소리가 늦게 시작하거나 중간에 틈이 있어도 화면과 맞는다', async () => {
+  // 소리는 0.5초 늦게 시작하고, 2초를 지나서 0.3초가 빈다. 그래서 1초와 3초의 삐 소리는 1.5초와 3.8초에 나야 한다
+  const file = at('gap.mp4');
+  await ffmpeg(['-f', 'lavfi', '-i', 'color=c=blue:s=320x180:r=30:d=6', '-itsoffset', '0.5', '-f', 'lavfi', '-i', "aevalsrc='0.6*sin(2*PI*1000*t)*(between(t,1,1.1)+between(t,3,3.1))':d=5", '-af', 'asetpts=PTS+gte(T\\,2)*0.3/TB', '-c:v', 'libx264', '-preset', 'ultrafast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-y', file], '틈이 있는 영상을 만드는');
+  const media = await shelf.take(file, 'm1');
+  close(await beeps(soundArgs(file, 0, 6)), [1.5, 3.8]);
+  close(await beeps(soundArgs(file, 1.2, 4)), [0.3, 2.6]);
+  close(await beeps(soundArgs(file, 1.2, 4, 2)), [0.15, 1.3], 0.05);
+  const { made } = await film([{ media: 'm1', in: 1, len: 45 }, { media: 'm1', in: 3.5, len: 45 }], [media]);
+  close(await beeps(['-i', made.file]), [0.5, 1.8], 0.04);
+});
+
+test('긴 소리를 나누어 꺼내도 이은 자리가 티 나지 않는다', async () => {
+  // 1분마다 나누어 꺼낸다. 끊기지 않는 소리의 이은 자리가 앞뒤와 똑같이 이어져야 한다
+  const file = at('tone.m4a');
+  await ffmpeg(['-f', 'lavfi', '-i', "aevalsrc='0.4*sin(2*PI*200*t)':d=130", '-c:a', 'aac', '-b:a', '192k', '-y', file], '긴 소리를 만드는');
+  const folder = await fs.mkdtemp(at('mix'));
+  const { file: out } = await mix({ parts: [{ media: 'm1', in: 2.345, at: 0, dur: 125, speed: 1, points: [[0, 1], [125, 1]] }], seconds: 125, pathOf: () => file, dir: folder });
+  const raw = await grab(['-ss', '59.9', '-t', '0.2', '-i', out, '-ac', '1', '-f', 'f32le', '-'], '이은 자리를 읽는');
+  const x = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length));
+  const top = Math.max(...x.map(Math.abs));
+  let worst = 0;
+  for (let i = 1; i < x.length; i += 1) worst = Math.max(worst, Math.abs(x[i] - x[i - 1]));
+  assert.ok(worst < top * ((2 * Math.PI * 200) / 48000) * 1.3, `튀는 폭 ${worst.toFixed(4)}, 소리의 폭 ${top.toFixed(3)}`);
 });
 
 test('빠르기를 바꾼 조각은 길이가 맞는다', async () => {

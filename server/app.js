@@ -57,6 +57,7 @@ export class App {
     if (last) await this.studio.open(last.id).catch((error) => this.log(`마지막 프로젝트를 열지 못함: ${error.message}`));
     if (!this.studio.project) await this.studio.create({ name: '새 영상' });
     await this.server.listen(port);
+    this.shelf.tidy().catch(() => {});
     this.checkEngine().catch(() => {});
   }
 
@@ -163,7 +164,7 @@ export class App {
       const to = Math.min(one.dur || 1e6, Number(query.get('to')) || from + 1);
       const speed = Math.min(10, Math.max(0.1, Number(query.get('speed')) || 1));
       if (to - from > 900) throw new HttpError(400, '한 번에 너무 긴 소리입니다.');
-      return { file: (await this.shelf.sound(one, from, to, speed)).file, type: 'audio/wav', keep: true };
+      return { file: (await this.shelf.sound(one, from, to, speed)).file, type: 'audio/flac' };
     }
     if ((m = /^\/hear\/(.{1,200})$/.exec(name))) { const found = this.sounds.peek(m[1]); return found ? { file: found } : null; }
     if ((m = /^\/look\/([\da-f]{10})\.jpg$/.exec(name))) { const data = this.hands.pictures.get(m[1]); return data ? { data, type: 'image/jpeg', keep: true } : null; }

@@ -2,17 +2,25 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { levelAt } from '../../shared/sound.js';
-import { ffmpeg, grab, loudness, tempo } from './ffmpeg.js';
+import { ffmpeg, grab, loudness, soundArgs } from './ffmpeg.js';
 
 const RATE = 48000;
+const BLOCK = 60; // 긴 소리는 1분씩 꺼내서 메모리를 아낀다
 
-function wav(samples) {
+async function wav(file, samples) {
   const head = Buffer.alloc(44);
   const size = samples.length * 4;
   head.write('RIFF', 0); head.writeUInt32LE(36 + size, 4); head.write('WAVEfmt ', 8);
   head.writeUInt32LE(16, 16); head.writeUInt16LE(3, 20); head.writeUInt16LE(2, 22); head.writeUInt32LE(RATE, 24);
   head.writeUInt32LE(RATE * 8, 28); head.writeUInt16LE(8, 32); head.writeUInt16LE(32, 34); head.write('data', 36); head.writeUInt32LE(size, 40);
-  return Buffer.concat([head, Buffer.from(samples.buffer, samples.byteOffset, size)]);
+  const out = await fsp.open(file, 'w');
+  try {
+    await out.write(head);
+    const body = Buffer.from(samples.buffer, samples.byteOffset, size);
+    for (let at = 0; at < size; at += 1 << 26) await out.write(body.subarray(at, Math.min(size, at + (1 << 26))));
+  } finally {
+    await out.close();
+  }
 }
 
 /**
@@ -23,25 +31,27 @@ function wav(samples) {
 export async function mix({ parts, seconds, pathOf, dir, loud = -11, signal = null }) {
   const out = new Float32Array(Math.ceil(seconds * RATE) * 2);
   for (const part of parts) {
-    if (part.at >= seconds) continue;
-    const filter = tempo(part.speed);
-    const raw = await grab(['-ss', part.in.toFixed(4), '-t', (part.dur * part.speed + 0.05).toFixed(4), '-i', pathOf(part.media), '-vn', '-ac', '2', '-ar', String(RATE), ...(filter ? ['-af', filter] : []), '-f', 'f32le', '-'], '소리를 꺼내는', { signal });
-    const x = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + (raw.length - (raw.length % 8))));
-    const start = Math.round(part.at * RATE);
-    const count = Math.min(x.length / 2, Math.round(part.dur * RATE), out.length / 2 - start);
     let k = 0;
     const { points } = part;
-    for (let i = 0; i < count; i += 1) {
-      const t = part.at + i / RATE;
-      while (k < points.length - 2 && t > points[k + 1][0]) k += 1;
-      const [[a, u], [b, v]] = [points[k], points[k + 1] ?? points[k]];
-      const level = t <= a ? u : t >= b ? v : u + ((v - u) * (t - a)) / (b - a);
-      out[(start + i) * 2] += x[i * 2] * level;
-      out[(start + i) * 2 + 1] += x[i * 2 + 1] * level;
+    const step = part.speed === 1 ? BLOCK : BLOCK * 5; // 빠르기를 바꾼 소리는 이은 자리가 들릴 수 있어서 되도록 통째로 꺼낸다
+    for (let off = 0; off < part.dur - 1e-6 && part.at + off < seconds; off += step) {
+      const len = Math.min(step, part.dur - off);
+      const raw = await grab([...soundArgs(pathOf(part.media), part.in + off * part.speed, len * part.speed + 0.05, part.speed), '-f', 'f32le', '-'], '소리를 꺼내는', { signal });
+      const x = raw.byteOffset % 4 ? new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length - (raw.length % 8))) : new Float32Array(raw.buffer, raw.byteOffset, (raw.length - (raw.length % 8)) / 4);
+      const start = Math.round((part.at + off) * RATE);
+      const count = Math.min(x.length / 2, Math.round((part.at + off + len) * RATE) - start, out.length / 2 - start);
+      for (let i = 0; i < count; i += 1) {
+        const t = (start + i) / RATE;
+        while (k < points.length - 2 && t > points[k + 1][0]) k += 1;
+        const [[a, u], [b, v]] = [points[k], points[k + 1] ?? points[k]];
+        const level = t <= a ? u : t >= b ? v : u + ((v - u) * (t - a)) / (b - a);
+        out[(start + i) * 2] += x[i * 2] * level;
+        out[(start + i) * 2 + 1] += x[i * 2 + 1] * level;
+      }
     }
   }
   const first = path.join(dir, 'mix.wav');
-  await fsp.writeFile(first, wav(out));
+  await wav(first, out);
   const heard = await loudness(first);
   const last = path.join(dir, 'sound.wav');
   if (!heard) { await fsp.rename(first, last); return { file: last, lufs: null }; }

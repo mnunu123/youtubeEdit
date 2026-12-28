@@ -7,12 +7,17 @@ import { canPick, openFile, openLogin, pickFiles, pickFolder, showInFolder } fro
 export const makeRoutes = (app) => {
   const { studio, crew } = app;
   return [
-    ['GET', /^\/api\/state$/, async () => ({ ...studio.whole(), crew: crew.list(), settings: { ...app.settings.value, outputDirNow: app.outputDir() }, about: app.about(), sounds: app.sounds.all().map(({ name, about, seconds, own }) => ({ name, about, seconds, own })), ear: { can: await app.ear.can(), ready: await app.ear.ready() }, practice: app.practice.running })],
+    ['GET', /^\/api\/state$/, async () => {
+      const ear = { can: await app.ear.can(), ready: await app.ear.ready() };
+      // 여기부터는 기다리지 않고 한 번에 담는다. 그래야 번호(seq)와 내용이 딱 맞는다
+      return { seq: app.server.seq, ...studio.whole(), crew: crew.list(), settings: { ...app.settings.value, outputDirNow: app.outputDir() }, about: app.about(), sounds: app.sounds.all().map(({ name, about, seconds, own }) => ({ name, about, seconds, own })), ear, practice: app.practice.running };
+    }],
 
     // 사람이 직접 만지는 편집
-    ['POST', /^\/api\/do$/, ({ body: { op, label, group } }) => {
+    ['POST', /^\/api\/do$/, ({ body: { op, label, group, key, project } }) => {
+      if (project && project !== studio.project.id) throw new HttpError(409, '그 사이 다른 프로젝트가 열려서 이 편집은 하지 않았습니다.');
       if (!op || !OP_NAMES.includes(op.type) || op.type.startsWith('media.') || op.type === 'restore') throw new HttpError(400, '없는 편집입니다.');
-      return studio.do(op, { by: 'me', label: String(label ?? '') || describe(op, studio.project), group: /^[\w-]{4,40}$/.test(group ?? '') ? group : undefined });
+      return studio.do(op, { by: 'me', label: String(label ?? '') || describe(op, studio.project), group: /^[\w-]{4,40}$/.test(group ?? '') ? group : undefined, key: /^[\w-]{4,40}$/.test(key ?? '') ? key : undefined });
     }],
     ['POST', /^\/api\/undo$/, () => ({ label: studio.undo()?.label ?? null })],
     ['POST', /^\/api\/redo$/, () => ({ label: studio.redo()?.label ?? null })],

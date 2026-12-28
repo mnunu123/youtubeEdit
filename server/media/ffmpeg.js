@@ -129,6 +129,16 @@ export function tempo(speed) {
   return out.join(',');
 }
 
+/** 소리에 적힌 시각을 지킨다. 화면보다 늦게 시작하거나 중간에 틈이 있는 소리를 그냥 이어 붙이면 뒤로 갈수록 화면과 어긋난다 */
+export const inTime = (rate) => `aresample=${rate}:async=1:min_hard_comp=0.01:first_pts=0`;
+
+/** 소리의 한 구간을 48kHz 스테레오로 꺼내는 인자. 조금 앞에서부터 풀고 앞을 버려야 첫머리가 뭉개지지 않는다 */
+export function soundArgs(file, from, seconds, speed = 1) {
+  const lead = Math.min(0.2, Math.max(0, from));
+  const chain = [inTime(48000), lead ? `atrim=start=${lead.toFixed(4)},asetpts=PTS-STARTPTS` : '', tempo(speed)].filter(Boolean).join(',');
+  return ['-ss', (from - lead).toFixed(4), '-t', (seconds + lead).toFixed(4), '-i', file, '-vn', '-ac', '2', '-ar', '48000', '-af', chain];
+}
+
 /** HDR로 찍은 영상(아이폰)을 보통 화면의 밝기로 바꾸는 거름망. 필요 없으면 빈 글 */
 export const tame = (media) => (media.hdr ? 'zscale=t=linear:npl=100,format=gbrpf32le,tonemap=hable:desat=0,zscale=p=bt709:t=bt709:m=bt709:r=tv,format=yuv420p,' : '');
 

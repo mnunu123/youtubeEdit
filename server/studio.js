@@ -28,6 +28,7 @@ export class Studio {
     this.feed = [];
     this.view = { at: 0, ids: [], playing: false }; // 사람이 지금 보고 있는 곳
     this.hands = []; // 사람이 직접 고친 일. 다음에 에이전트가 볼 때 알려 준다
+    this.keys = []; // 화면이 보낸 편집의 열쇠. 화면은 이것으로 자기 편집이 들어갔는지 안다
     this.gear = new Map(); // 재료마다의 준비 상태 { strip, peaks, words, hearing, proxy, step, note }
   }
 
@@ -64,7 +65,7 @@ export class Studio {
     this.view = { at: 0, ids: [], playing: false };
     this.feed = await readJson(path.join(this.dir, key, 'feed.json'), []);
     for (const media of Object.values(project.media)) this.shelf.prepare(media);
-    this.push('project', this.whole());
+    this.push('project', { id: project.id });
     return project;
   }
 
@@ -75,7 +76,7 @@ export class Studio {
 
   /** 화면이 처음 열릴 때 필요한 모든 것 */
   whole() {
-    return { rev: this.rev, project: this.project, feed: this.feed.slice(-500), gear: Object.fromEntries([...this.gear].map(([key, value]) => [key, { ...value, words: undefined, hasWords: Boolean(value.words) }])), undo: this.past.length, redo: this.future.length };
+    return { rev: this.rev, keys: this.keys, project: this.project, feed: this.feed.slice(-500), gear: Object.fromEntries([...this.gear].map(([key, value]) => [key, { ...value, words: undefined, hasWords: Boolean(value.words) }])), undo: this.past.length, redo: this.future.length };
   }
 
   /** 재료 준비가 나아갈 때마다 불린다 */
@@ -101,8 +102,9 @@ export class Studio {
    * @param by 누가: 'me' 또는 에이전트의 이름
    * @param group 한 번에 되돌릴 묶음
    * @param label 사람이 읽는 한 줄
+   * @param key 화면이 먼저 해 보고 보낸 편집의 열쇠
    */
-  do(op, { by = 'me', group = id(), label = '', act = null, quiet = false } = {}) {
+  do(op, { by = 'me', group = id(), label = '', act = null, quiet = false, key } = {}) {
     const before = this.project;
     const full = by === 'me' ? op : { ...op, by };
     const { project, ...note } = apply(before, full);
@@ -114,7 +116,8 @@ export class Studio {
       this.future = [];
     }
     if (by === 'me' && !quiet) this.note(label || op.type);
-    this.push('op', { rev: this.rev, op: full, by, act, group, undo: this.past.length, redo: this.future.length });
+    if (key) { this.keys.push(key); if (this.keys.length > 200) this.keys.shift(); }
+    this.push('op', { rev: this.rev, op: full, by, act, group, key, undo: this.past.length, redo: this.future.length });
     this.saveSoon();
     return note;
   }

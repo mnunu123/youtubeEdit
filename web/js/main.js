@@ -101,4 +101,5 @@ function App() {
 }
 
 render(html`<${App} />`, document.querySelector('#app'));
-refresh().then(() => { connect(); loadFonts(); }).catch((error) => { set({ online: false }); oops(error); setTimeout(() => window.location.reload(), 2500); });
+connect();
+refresh().then(loadFonts).catch((error) => { set({ online: false }); oops(error); setTimeout(() => window.location.reload(), 2500); });

@@ -1,6 +1,7 @@
 // 받아쓰기. 원본의 말을 낱말마다의 시각과 함께 글로 바꾼다. 말을 보고 자르고, 자막을 말에 맞추는 일이 모두 여기서 시작한다.
 // 모델은 FunAudioLLM의 SenseVoiceSmall을 sherpa-onnx가 ONNX로 바꾼 것(239MB)이고, 이 컴퓨터의 CPU로 돈다. 처음 한 번만 받는다.
 import fs from 'node:fs/promises';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { getFiles, haveFiles } from './download.js';
@@ -21,9 +22,13 @@ export class Ear {
     return this.info;
   }
 
-  /** 이 컴퓨터에서 돌릴 수 있는가. onnxruntime이 없으면 받아쓰기만 되지 않는다 */
+  /** 이 컴퓨터에서 돌릴 수 있는가. 계산하는 엔진(onnxruntime)이 있는지만 본다. 큰 파일이라 여기서 불러오면 그동안 창이 열리지 않는다 */
   async can() {
-    this.able ??= import('onnxruntime-node').then(() => true, () => false);
+    this.able ??= (async () => {
+      const home = path.dirname(path.dirname(createRequire(import.meta.url).resolve('onnxruntime-node')));
+      for (const kind of await fs.readdir(path.join(home, 'bin'))) if (await fs.access(path.join(home, 'bin', kind, process.platform, process.arch, 'onnxruntime_binding.node')).then(() => true, () => false)) return true;
+      return false;
+    })().catch(() => false);
     return this.able;
   }
 

@@ -8,6 +8,8 @@ import { S, colorOf, edit, onEdit, oops, post, redo, set, undo, use, watch } fro
 const HIGH = { title: 24, caption: 28, graphic: 24, over: 38, main: 62, voice: 38, sfx: 24, music: 30 };
 const ALWAYS = ['title', 'caption', 'main', 'sfx'];
 const RULER = 22;
+const LEAST = 0.005; // 두 시간짜리도 한눈에 들어오는 크기
+const WIDEST = 4000; // 이보다 넓은 조각은 보이는 데만 그린다
 const PAD = 12; // 0초 앞에 조금 남기는 자리
 const X = (f) => PAD + f * S.zoom;
 
@@ -53,8 +55,8 @@ export function fitAll(loose = false) {
     const shown = room / S.zoom;
     if (whole <= shown + 1 && (whole > shown * 0.45 || shown <= least + 1)) return;
   }
-  const zoom = Math.max(0.12, Math.min(9, room / Math.max(least, whole * (loose === true ? 1.3 : 1))));
-  if (Math.abs(zoom - S.zoom) < 0.001) return;
+  const zoom = Math.max(LEAST, Math.min(9, room / Math.max(least, whole * (loose === true ? 1.3 : 1))));
+  if (Math.abs(zoom / S.zoom - 1) < 0.002) return;
   el.classList.remove('live');
   set({ zoom });
   el.scrollLeft = 0;
@@ -62,7 +64,7 @@ export function fitAll(loose = false) {
 export function zoomTo(zoom, pivot = null) {
   auto = false;
   const el = geo.scroll;
-  const next = Math.max(0.1, Math.min(24, zoom));
+  const next = Math.max(LEAST, Math.min(24, zoom));
   const x = pivot ?? el.clientWidth / 2;
   const f = (el.scrollLeft + x - PAD) / S.zoom;
   set({ zoom: next });
@@ -93,10 +95,10 @@ function peaksOf(media, done) {
   if (got instanceof Promise) { got.then(done); return null; }
   return got;
 }
-function wave(ctx, peaks, from, to, x, y, w, h, color) {
+function wave(ctx, peaks, from, to, x, y, w, h, color, [left, right] = [0, w]) {
   ctx.fillStyle = color;
   const step = 2;
-  for (let i = 0; i < w; i += step) {
+  for (let i = Math.max(0, Math.floor(left / step) * step); i < Math.min(w, right); i += step) {
     const a = Math.floor((from + ((to - from) * i) / w) * 50);
     const b = Math.max(a + 1, Math.floor((from + ((to - from) * (i + step)) / w) * 50));
     let top = 0;
@@ -105,44 +107,48 @@ function wave(ctx, peaks, from, to, x, y, w, h, color) {
     ctx.fillRect(x + i, y + (h - tall) / 2, step - 0.6, tall);
   }
 }
-function paintBlock(canvas, item, wide, high, again) {
+/** @param view 조각에서 보이는 데 [왼쪽, 오른쪽] px. 아주 긴 조각은 여기만 그린다 */
+function paintBlock(canvas, item, wide, high, again, view) {
   const ratio = Math.min(2, window.devicePixelRatio || 1);
-  const w = Math.max(1, Math.min(6000, Math.ceil(wide)));
-  canvas.width = w * ratio;
+  const w = Math.max(1, Math.ceil(wide));
+  const [left, right] = [view[0], Math.min(w, view[1])];
+  canvas.width = Math.max(1, right - left) * ratio;
   canvas.height = high * ratio;
-  canvas.style.width = `${w}px`;
+  canvas.style.left = `${left}px`;
+  canvas.style.width = `${Math.max(1, right - left)}px`;
   canvas.style.height = `${high}px`;
   const ctx = canvas.getContext('2d');
   ctx.scale(ratio, ratio);
+  ctx.translate(-left, 0);
   const p = S.project;
   const media = p.media[item.media];
   if (!media) return;
   const stop = sourceEnd(p, item);
   if (isSound(item.lane)) {
     const peaks = peaksOf(media, again);
-    if (peaks) wave(ctx, peaks, item.in, stop, 0, 2, w, high - 4, item.lane === 'music' ? '#AEB6B1' : item.lane === 'sfx' ? '#6F7874' : '#2B302E');
+    if (peaks) wave(ctx, peaks, item.in, stop, 0, 2, w, high - 4, item.lane === 'music' ? '#AEB6B1' : item.lane === 'sfx' ? '#6F7874' : '#2B302E', [left, right]);
     return;
   }
   const tall = item.lane === 'main' && media.hasAudio ? high - 16 : high;
-  if (media.kind === 'image') { const image = stripsImage(media, again); if (image) { const iw = (image.naturalWidth / image.naturalHeight) * tall; for (let x = 0; x < w; x += iw) ctx.drawImage(image, x, 0, iw, tall); } return; }
+  if (media.kind === 'image') { const image = stripsImage(media, again); if (image) { const iw = (image.naturalWidth / image.naturalHeight) * tall; for (let x = Math.floor(left / iw) * iw; x < right; x += iw) ctx.drawImage(image, x, 0, iw, tall); } return; }
   const strip = S.gear[media.id]?.strip;
   const image = strip && stripOf(media, again);
   if (image) {
     const cell = Math.max(26, Math.min((strip.w / strip.h) * tall, 84)); // 옆을 조금 잘라서 더 자주 보여 준다
     const cut = (cell / tall) * strip.h;
     const focus = item.cam?.x ?? 0.5;
-    for (let x = 0; x < w; x += cell) {
+    for (let x = Math.floor(left / cell) * cell; x < right; x += cell) {
       const s = item.in + ((stop - item.in) * Math.min(w, x + cell / 2)) / w;
       const k = Math.min(strip.count - 1, Math.max(0, Math.round(s / strip.step)));
-      const left = Math.max(0, Math.min(strip.w - cut, focus * strip.w - cut / 2));
-      ctx.drawImage(image, (k % strip.cols) * strip.w + left, Math.floor(k / strip.cols) * strip.h, cut, strip.h, x, 0, cell - 1, tall);
+      const side = Math.max(0, Math.min(strip.w - cut, focus * strip.w - cut / 2));
+      ctx.drawImage(image, (k % strip.cols) * strip.w + side, Math.floor(k / strip.cols) * strip.h, cut, strip.h, x, 0, cell - 1, tall);
     }
   }
   if (tall < high) {
     const peaks = peaksOf(media, again);
     ctx.fillStyle = '#1F2322';
-    ctx.fillRect(0, tall, w, high - tall);
-    if (peaks) wave(ctx, peaks, item.in, stop, 0, tall + 1, w, high - tall - 2, item.mute ? '#4D5451' : '#AEB6B1');
+    ctx.fillRect(left, tall, right - left, high - tall);
+    if (peaks) wave(ctx, peaks, item.in, stop, 0, tall + 1, w, high - tall - 2, item.mute ? '#4D5451' : '#AEB6B1', [left, right]);
   }
 }
 function stripsImage(media, done) {
@@ -156,7 +162,24 @@ function Art({ item, wide, high }) {
   const ref = useRef(null);
   const [turn, again] = useState(0);
   const gear = S.gear[item.media];
-  useLayoutEffect(() => { if (ref.current) paintBlock(ref.current, item, wide, high, () => again((n) => n + 1)); }, [Math.round(wide), high, item.in, item.len, item.media, item.speed, item.mute, item.cam?.x, gear?.strip, gear?.peaks, turn]);
+  const long = wide > WIDEST;
+  const look = () => { // 아주 긴 조각에서 지금 보이는 데. 조금씩 굴릴 때마다 다시 그리지 않게 넉넉히 잡는다
+    if (!long || !geo.scroll) return [0, Math.ceil(wide)];
+    const from = geo.scroll.scrollLeft - X(item.at);
+    const a = Math.max(0, Math.floor((from - 900) / 600) * 600);
+    return [Math.min(a, Math.max(0, Math.ceil(wide) - 1)), a + geo.scroll.clientWidth + 2400];
+  };
+  const [view, slide] = useState(look);
+  useEffect(() => {
+    if (!long || !geo.scroll) return undefined;
+    const el = geo.scroll;
+    const move = () => slide((old) => { const now = look(); return now[0] === old[0] && now[1] === old[1] ? old : now; });
+    move();
+    el.addEventListener('scroll', move, { passive: true });
+    return () => el.removeEventListener('scroll', move);
+  }, [long, item.at, Math.round(wide)]);
+  const [from, to] = long ? view : [0, Math.ceil(wide)];
+  useLayoutEffect(() => { if (ref.current) paintBlock(ref.current, item, wide, high, () => again((n) => n + 1), [from, to]); }, [from, to, Math.round(wide), high, item.in, item.len, item.media, item.speed, item.mute, item.cam?.x, gear?.strip, gear?.peaks, turn]);
   return html`<canvas ref=${ref}></canvas>`;
 }
 
@@ -292,7 +315,7 @@ function Ruler() {
       const ctx = canvas.getContext('2d');
       ctx.scale(ratio, ratio);
       const perSecond = S.zoom * S.project.fps;
-      const step = [0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => s * perSecond > 58) ?? 600;
+      const step = [0.1, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300].find((s) => s * perSecond > 58) ?? 600; // 자의 큰 눈금(초)
       const fine = step / 5;
       ctx.font = '500 11.5px "Plex KR"';
       ctx.textBaseline = 'middle';
@@ -303,7 +326,7 @@ function Ruler() {
         const big = Math.abs(s / step - Math.round(s / step)) < 1e-6;
         ctx.fillStyle = big ? '#7C8581' : '#4A514E';
         ctx.fillRect(x, big ? 13 : 17, 1, RULER);
-        if (big) { ctx.fillStyle = '#A3ABA6'; const m = Math.floor(s / 60 + 1e-6); ctx.fillText(step < 1 ? s.toFixed(1) : m ? `${m}:${String(Math.round(s % 60)).padStart(2, '0')}` : `${Math.round(s)}`, x + 4, 8); }
+        if (big) { ctx.fillStyle = '#A3ABA6'; const m = Math.floor(s / 60 + 1e-6); const rest = step < 1 ? (s - m * 60).toFixed(1) : String(Math.round(s - m * 60)); ctx.fillText(m ? `${m}:${rest.padStart(step < 1 ? 4 : 2, '0')}` : rest, x + 4, 8); }
       }
     };
     paint();
@@ -344,7 +367,7 @@ function Clock() {
 
 function PlayButton() {
   const [on, turn] = useState(false);
-  useEffect(() => player.onTick((f, playing) => turn(playing)), []);
+  useEffect(() => { turn(player.playing); return player.onTick((f, playing) => turn(playing)); }, []);
   return html`<button class="btn icon" onClick=${toggle} aria-label=${on ? '멈추기' : '재생'} title="스페이스">${icon(on ? 'pause' : 'play')}</button>`;
 }
 
@@ -396,7 +419,7 @@ export function Bench({ high }) {
       </div>
       <div>
         <button class="btn bare small" aria-pressed=${p.link} onClick=${() => edit({ type: 'project', patch: { link: !p.link } })} title="화면을 자르거나 옮길 때 자막과 소리도 따라 움직입니다">함께 움직이기</button>
-        <input type="range" min="-3.3" max="3.1" step="0.05" value=${Math.log(S.zoom)} onInput=${(e) => zoomTo(Math.exp(Number(e.target.value)))} aria-label="타임라인 크기" />
+        <input type="range" min=${Math.log(LEAST)} max="3.1" step="0.05" value=${Math.log(S.zoom)} onInput=${(e) => zoomTo(Math.exp(Number(e.target.value)))} aria-label="타임라인 크기" />
         <button class="btn bare small" onClick=${() => fitAll()} title="전체 보기 (Shift+Z)">전체</button>
       </div>
     </div>

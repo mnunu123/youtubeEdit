@@ -22,24 +22,32 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm test
+        env:
+          YOUTUBEEDIT_KEEP: check # 화면 시험이 잘못되면 그때의 화면을 남긴다
       - name: 진짜 Claude Code에 물려 보기
+        if: ${{ !cancelled() }} # 앞에서 하나가 틀려도 끝까지 가서 한 번에 다 본다. 틀린 것이 있으면 설치 파일은 올리지 않는다
         run: |
           npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.358
           node test/real.js
       - name: 윈도우 창에서 파일 골라 보기
+        if: ${{ !cancelled() }}
         run: node test/windows.js
       - name: Inno Setup 준비
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: |
           if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
           Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\Languages\Korean.isl"
       - name: 만들기
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: ./windows/build.ps1
       - name: 진짜 모델로 받아쓰기
+        if: ${{ !cancelled() }}
         run: dist\youtubeEdit\runtime\node.exe test\ear.js dist\youtubeEdit\app
         shell: cmd
       - name: 설치하고, 써 보고, 지우기
+        if: ${{ !cancelled() }}
         shell: pwsh
         run: ./windows/check-install.ps1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

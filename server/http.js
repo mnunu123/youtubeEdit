@@ -81,6 +81,7 @@ export class Server {
     this.http = http.createServer((request, response) => this.handle(request, response));
     this.http.requestTimeout = 0; // 큰 파일을 올리거나 오래 기다리는 도구가 끊기지 않게
     this.port = 0;
+    this.seq = 0; // 지금까지 보낸 소식의 수. 화면은 이 번호로 빠진 소식이 없는지 안다
   }
 
   listen(port) {
@@ -112,8 +113,9 @@ export class Server {
 
   /** 열려 있는 모든 창에 소식을 보낸다 */
   push(type, data = {}) {
+    this.seq += 1;
     if (!this.streams.size) return;
-    const text = `event: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
+    const text = `id: ${this.seq}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`;
     for (const stream of this.streams) stream.write(text);
   }
 
@@ -167,7 +169,7 @@ export class Server {
 
   openStream(response) {
     response.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store' });
-    response.write('retry: 1000\n\n');
+    response.write(`retry: 1000\nid: ${this.seq}\nevent: hello\ndata: {}\n\n`);
     this.streams.add(response);
     response.on('close', () => this.streams.delete(response));
   }
@@ -219,7 +221,7 @@ export class Server {
   }
 
   sendJson(response, status, value) {
-    response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+    response.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Seq': String(this.seq) }); // 이 답은 여기까지의 소식을 담고 있다
     response.end(JSON.stringify(value));
   }
 

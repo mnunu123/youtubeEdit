@@ -15,9 +15,17 @@ const until = async (check, ms = 15000) => { const stop = Date.now() + ms; for (
 const now = () => app.studio.project;
 /** 서버에서 바뀐 것이 화면에도 다 왔을 때까지 기다린다. 사람의 손은 이보다 훨씬 느리다 */
 const synced = () => until(() => page.evaluate(async (rev) => (await import('/web/js/store.js')).S.rev === rev, app.studio.rev));
+const matches = () => until(async () => page.evaluate(async (want) => { const { S } = await import('/web/js/store.js'); return JSON.stringify(S.project) === want; }, JSON.stringify(now())), 5000);
 const main = () => mainOf(now());
 const block = (id) => page.locator(`.block[data-id="${id}"]`);
 const drag = async (from, to) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 5 }); await page.mouse.move(...to, { steps: 5 }); await page.mouse.up(); };
+
+/** 잘못되면 그때의 화면을 남긴다 */
+async function keep(name) {
+  const folder = process.env.YOUTUBEEDIT_KEEP;
+  console.error(`화면에서 난 오류: ${trouble.join('\n') || '없음'}\n글: ${await page.evaluate(() => document.body.innerText.slice(0, 600)).catch(() => '')}`);
+  if (folder) { await fs.mkdir(folder, { recursive: true }); await page.screenshot({ path: path.join(folder, `${name}.png`) }).catch(() => {}); }
+}
 
 before(async () => {
   browser = await openBrowser();
@@ -31,10 +39,10 @@ before(async () => {
   page.on('pageerror', (error) => trouble.push(error.stack));
   page.on('console', (message) => { if (message.type() === 'error') trouble.push(message.text()); });
   await page.goto(app.server.entryUrl());
-  await page.waitForSelector('.room');
+  await page.waitForSelector('.room').catch(async (error) => { await keep('처음 화면'); throw error; });
 });
 after(async () => { await browser?.close(); await app?.close(); if (dir) await fs.rm(dir, { recursive: true, force: true }).catch(() => {}); });
-const go = (name, work) => test(name, async (t) => { if (!browser) { t.skip('브라우저가 없습니다'); return; } await work(); });
+const go = (name, work) => test(name, async (t) => { if (!browser) { t.skip('브라우저가 없습니다'); return; } try { await work(); } catch (error) { await keep(name); throw error; } });
 
 go('파일을 넣으면 재료 칸에 그림이 나온다', async () => {
   const chooser = app.about().win ? null : page.waitForEvent('filechooser');
@@ -152,8 +160,36 @@ go('에이전트가 만지는 동안에도 내 손이 끼어들 수 있다', asy
   await work;
   assert.ok(await until(() => now().items[caps[1]].text === '내가 고침 4'));
   assert.ok(caps.slice(4, 10).every((id) => now().items[id].size === 90));
-  const same = await until(() => page.evaluate(async (want) => { const { S } = await import('/web/js/store.js'); return JSON.stringify(S.project) === want; }, JSON.stringify(now())), 5000);
-  assert.ok(same, '화면이 아는 프로젝트와 서버의 프로젝트가 같다');
+  assert.ok(await matches(), '화면이 아는 프로젝트와 서버의 프로젝트가 같다');
+});
+
+go('둘이 한꺼번에 조각을 더하고 지워도 화면과 서버가 어긋나지 않는다', async () => {
+  // 같은 순간에 서로 조각을 더하면 번호가 겹치기 쉽다. 사이사이에 화면이 서버의 모습을 통째로 다시 받기도 한다
+  const many = onLane(now(), 'caption').length;
+  const work = (async () => {
+    for (let i = 0; i < 90; i += 1) {
+      const { ids } = app.studio.do({ type: 'add', items: [{ lane: 'caption', at: 10 + i, len: 20, text: `에이전트 ${i}` }] }, { by: 'words' });
+      if (i % 3 === 0) app.studio.do({ type: 'remove', ids }, { by: 'words' });
+      await wait(4 + (i % 9));
+    }
+  })();
+  const mine = await page.evaluate(async () => {
+    const { edit, refresh } = await import('/web/js/store.js');
+    const jobs = [];
+    for (let i = 0; i < 40; i += 1) {
+      jobs.push(edit({ type: 'add', items: [{ lane: 'caption', at: 200 + i * 5, len: 20, text: `사람 ${i}` }] }));
+      if (i % 5 === 0) refresh();
+      if (i % 4 === 0) await new Promise((resolve) => { setTimeout(resolve, 3); });
+    }
+    return (await Promise.all(jobs)).map((got) => got?.ids?.[0]);
+  });
+  await work;
+  assert.equal(new Set(mine).size, 40);
+  mine.forEach((id, i) => assert.equal(now().items[id].text, `사람 ${i}`, '서버가 알려 준 번호가 맞다'));
+  assert.ok(await matches(), '화면이 아는 프로젝트와 서버의 프로젝트가 같다');
+  app.studio.do({ type: 'remove', ids: onLane(now(), 'caption').filter((cap) => /^(사람|에이전트) \d/.test(cap.text)).map((cap) => cap.id) }, { by: 'me' });
+  assert.equal(onLane(now(), 'caption').length, many);
+  assert.ok(await matches());
 });
 
 go('완성본을 만들고 창에서 본다', async () => {

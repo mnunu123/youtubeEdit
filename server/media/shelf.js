@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
-import { MediaError, ffmpeg, grab, kindOf, probe, tame, tempo } from './ffmpeg.js';
+import { MediaError, ffmpeg, grab, inTime, kindOf, probe, soundArgs, tame } from './ffmpeg.js';
 
 const HEAR = 16000;
 const CHUNK = 600; // 한 번에 읽는 소리의 길이(초)
@@ -111,7 +111,7 @@ export class Shelf {
     const lines = [];
     if (write) this.tell(media.id, { hearing: 0 });
     for (let from = 0; from < Math.max(0.1, media.dur - 0.05);) {
-      const raw = await grab(['-ss', from.toFixed(3), '-t', String(CHUNK + 20), '-i', media.path, '-vn', '-ac', '1', '-ar', String(HEAR), '-f', 'f32le', '-'], '소리를 읽는', { signal: this.gone.signal });
+      const raw = await grab(['-ss', from.toFixed(3), '-t', String(CHUNK + 20), '-i', media.path, '-vn', '-ac', '1', '-ar', String(HEAR), '-af', inTime(HEAR), '-f', 'f32le', '-'], '소리를 읽는', { signal: this.gone.signal });
       if (raw.length < 4) break;
       const all = new Float32Array(raw.buffer.slice(raw.byteOffset, raw.byteOffset + raw.length - (raw.length % 4)));
       const cut = all.length > CHUNK * HEAR ? quietest(all, (CHUNK - 20) * HEAR, all.length) : all.length;
@@ -138,9 +138,9 @@ export class Shelf {
     const rows = Math.ceil(count / cols);
     const high = 90;
     const wide = Math.max(2, Math.round((media.w / media.h) * high / 2) * 2);
-    // 긴 영상은 열쇠 장면만 풀어서 훑는다. 그래도 1분에 몇 초면 끝난다
+    // 긴 영상은 열쇠 장면만 풀어서 훑는다. 마지막 열쇠 장면 뒤로는 그림이 없어서, 그 장면을 끝까지 늘려 검은 칸을 막는다
     const fast = media.dur > 180 ? ['-skip_frame', 'nokey'] : [];
-    const draw = (extra) => ffmpeg([...extra, '-i', media.path, '-an', '-vf', `fps=1/${step}:start_time=0:round=near,scale=${wide}:${high}:flags=area,tile=${cols}x${rows}`, '-frames:v', '1', '-q:v', '5', '-y', at('strip.jpg')], '작은 그림을 만드는', { signal: this.gone.signal });
+    const draw = (extra) => ffmpeg([...extra, '-i', media.path, '-an', '-vf', `tpad=stop_mode=clone:stop_duration=${Math.ceil(step * 2 + 12)},fps=1/${step}:start_time=0:round=near,scale=${wide}:${high}:flags=area,tile=${cols}x${rows}`, '-frames:v', '1', '-q:v', '5', '-y', at('strip.jpg')], '작은 그림을 만드는', { signal: this.gone.signal });
     await draw(fast).catch((error) => { if (!fast.length) throw error; return draw([]); });
     const note = { step, count, cols, rows, w: wide, h: high };
     await fsp.writeFile(at('strip.json'), JSON.stringify(note));
@@ -212,23 +212,31 @@ export class Shelf {
     return path.join(this.folder(media.key), name);
   }
 
-  /** 원본의 한 구간을 소리 파일(48kHz 스테레오 wav)로. 빠르기를 바꿔도 목소리의 높이는 그대로다 */
+  /** 원본의 한 구간을 소리 파일(48kHz 스테레오 flac)로. 빠르기를 바꿔도 목소리의 높이는 그대로다 */
   async sound(media, from, to, speed = 1) {
     const a = Math.max(0, from);
     const b = Math.min(media.dur || 1e9, to + 0.05);
-    const name = `s_${a.toFixed(3)}_${b.toFixed(3)}${speed === 1 ? '' : `_${speed}`}.wav`;
+    const name = `s_${a.toFixed(3)}_${b.toFixed(3)}${speed === 1 ? '' : `_${speed}`}.flac`;
     const file = path.join(this.folder(media.key), 'sound', name);
     if (!this.sounds.has(file)) this.sounds.set(file, (async () => {
       if (!fs.existsSync(file)) {
         await fsp.mkdir(path.dirname(file), { recursive: true });
-        const temp = `${file}.${crypto.randomBytes(3).toString('hex')}.wav`;
-        const slow = tempo(speed);
-        await ffmpeg(['-ss', a.toFixed(4), '-t', (b - a).toFixed(4), '-i', media.path, '-vn', '-ac', '2', '-ar', '48000', ...(slow ? ['-af', slow] : []), '-c:a', 'pcm_s16le', '-y', temp], '소리를 꺼내는');
+        const temp = `${file}.${crypto.randomBytes(3).toString('hex')}.flac`;
+        await ffmpeg([...soundArgs(media.path, a, b - a, speed), '-c:a', 'flac', '-sample_fmt', 's16', '-compression_level', '2', '-y', temp], '소리를 꺼내는');
         await fsp.rename(temp, file);
       }
       return { file };
     })().catch((error) => { this.sounds.delete(file); throw error; }));
     return this.sounds.get(file);
+  }
+
+  /** 미리 들으려고 꺼내 둔 소리는 며칠 지나면 치운다. 다시 필요하면 그때 또 꺼낸다 */
+  async tidy(days = 2) {
+    for (const key of await fsp.readdir(this.dir).catch(() => [])) {
+      const folder = path.join(this.dir, key, 'sound');
+      const stat = await fsp.stat(folder).catch(() => null);
+      if (stat && Date.now() - stat.mtimeMs > days * 86400000) await fsp.rm(folder, { recursive: true, force: true }).catch(() => {});
+    }
   }
 
   close() {

@@ -135,8 +135,13 @@ let audio = null;
 let out = null;
 let origin = 0; // 이 시각(audio.currentTime)에
 let base = 0; // 이 장이었다
-const buffers = new Map();
+const PIECE = 15; // 긴 소리는 15초씩 나눠 받는다
+const AHEAD = 40; // 앞으로 이만큼(초)의 소리를 미리 맞춰 둔다
+const KEEP = 420; // 들고 있을 소리의 길이(초)
+const buffers = new Map(); // 구간 → { dur, got }
 let live = [];
+let turn = null; // 이번 재생에서 이미 맞춰 둔 소리들
+let pumping;
 
 function sound() {
   if (!audio) { audio = new AudioContext({ latencyHint: 'interactive', sampleRate: 48000 }); out = audio.createDynamicsCompressor(); out.threshold.value = -6; out.ratio.value = 12; out.attack.value = 0.003; out.release.value = 0.12; const up = audio.createGain(); up.gain.value = 1.25; up.connect(out); out.connect(audio.destination); out.input = up; }
@@ -145,42 +150,62 @@ function sound() {
 function load(part) {
   const media = S.project.media[part.media];
   const stop = part.in + part.dur * part.speed;
-  const key = `${media.key}|${part.in.toFixed(3)}|${stop.toFixed(3)}|${part.speed}`;
+  const key = media.lib ? media.key : `${media.key}|${part.in.toFixed(3)}|${stop.toFixed(3)}|${part.speed}`;
   if (!buffers.has(key)) {
     const url = media.lib ? `/media/${media.id}` : `/sound/${media.id}?from=${part.in.toFixed(3)}&to=${stop.toFixed(3)}&speed=${part.speed}`;
-    buffers.set(key, fetch(url).then((answer) => { if (!answer.ok) throw new Error('소리 없음'); return answer.arrayBuffer(); }).then((data) => sound().decodeAudioData(data)).catch(() => { buffers.delete(key); return null; }));
-    if (buffers.size > 220) buffers.delete(buffers.keys().next().value);
+    const got = fetch(url).then((answer) => { if (!answer.ok) throw new Error('소리 없음'); return answer.arrayBuffer(); }).then((data) => sound().decodeAudioData(data)).catch(() => { buffers.delete(key); return null; });
+    buffers.set(key, { dur: media.lib ? media.dur : part.dur, got });
+    let held = 0;
+    for (const one of buffers.values()) held += one.dur;
+    for (const [old, one] of buffers) { if (held <= KEEP || old === key) break; held -= one.dur; buffers.delete(old); }
   }
-  return buffers.get(key).then((buffer) => buffer && { buffer, skip: media.lib ? part.in : 0 });
+  return buffers.get(key).got.then((buffer) => buffer && { buffer, skip: media.lib ? part.in : 0 });
 }
-const planNow = () => plan(S.project, talking(S.project, speechNow(), wordList()));
+/** 지금 프로젝트의 소리들. 긴 것은 토막으로 나눈다. 크기를 바꾸는 점(points)은 완성본의 시각이라 토막마다 그대로 쓴다 */
+function planNow() {
+  const out = [];
+  for (const part of plan(S.project, talking(S.project, speechNow(), wordList()))) {
+    if (S.project.media[part.media]?.lib || part.dur <= PIECE * 1.5 || (part.speed !== 1 && part.dur < 120)) { out.push(part); continue; }
+    for (let off = 0; off < part.dur - 0.001; off += PIECE) out.push({ ...part, in: part.in + off * part.speed, at: part.at + off, dur: Math.min(PIECE, part.dur - off) });
+  }
+  return out;
+}
+const levelOf = (points, s) => { if (s <= points[0][0]) return points[0][1]; for (let i = 1; i < points.length; i += 1) if (s <= points[i][0]) { const [[a, x], [b, y]] = [points[i - 1], points[i]]; return b === a ? y : x + ((y - x) * (s - a)) / (b - a); } return points.at(-1)[1]; };
 
-function schedule() {
-  const p = S.project;
-  const turn = {};
-  live.turn = turn;
-  const now = player.f / p.fps;
-  for (const part of planNow()) {
-    if (part.at + part.dur <= now) continue;
-    load(part).then((got) => {
-      if (!got || live.turn !== turn || !player.playing) return;
-      const t = origin + part.at - base / p.fps;
-      const late = Math.max(0, audio.currentTime + 0.01 - t);
-      if (late >= part.dur) return;
-      const node = audio.createBufferSource();
-      node.buffer = got.buffer;
-      const gain = audio.createGain();
-      const level = (s) => { const { points } = part; if (s <= points[0][0]) return points[0][1]; for (let i = 1; i < points.length; i += 1) if (s <= points[i][0]) { const [[a, x], [b, y]] = [points[i - 1], points[i]]; return b === a ? y : x + ((y - x) * (s - a)) / (b - a); } return points.at(-1)[1]; };
-      gain.gain.setValueAtTime(level(part.at + late), t + late);
-      for (const [s, value] of part.points) if (s > part.at + late) gain.gain.linearRampToValueAtTime(value, origin + s - base / p.fps);
-      node.connect(gain).connect(out.input);
-      node.start(t + late, got.skip + late, part.dur - late);
-      live.push(node);
-      node.onended = () => { live = Object.assign(live.filter((one) => one !== node), { turn: live.turn }); };
-    });
-  }
+function start(part, mine) {
+  load(part).then((got) => {
+    if (!got || turn !== mine || !player.playing) return;
+    const { fps } = S.project;
+    const t = origin + part.at - base / fps;
+    const late = Math.max(0, audio.currentTime + 0.01 - t);
+    if (late >= part.dur) return;
+    const node = audio.createBufferSource();
+    node.buffer = got.buffer;
+    const gain = audio.createGain();
+    gain.gain.setValueAtTime(levelOf(part.points, part.at + late), t + late);
+    for (const [s, value] of part.points) if (s > part.at + late) gain.gain.linearRampToValueAtTime(value, origin + s - base / fps);
+    node.connect(gain).connect(out.input);
+    node.start(t + late, got.skip + late, part.dur - late);
+    live.push(node);
+    node.onended = () => { live = live.filter((one) => one !== node); };
+  });
 }
-function hush() { for (const node of live) { try { node.stop(); } catch { /* 아직 시작하지 않은 소리 */ } } live = []; }
+/** 앞으로 날 소리를 맞춰 둔다. 재생하는 동안 조금씩 이어서 한다 */
+function pump() {
+  clearTimeout(pumping);
+  if (!turn || !player.playing) return;
+  const now = player.f / S.project.fps;
+  for (const part of planNow()) {
+    if (part.at + part.dur <= now || part.at > now + AHEAD) continue;
+    const key = `${part.id}|${part.at.toFixed(3)}`;
+    if (turn.has(key)) continue;
+    turn.add(key);
+    start(part, turn);
+  }
+  pumping = setTimeout(pump, 8000);
+}
+function schedule() { turn = new Set(); pump(); }
+function hush() { turn = null; clearTimeout(pumping); for (const node of live) { try { node.stop(); } catch { /* 아직 시작하지 않은 소리 */ } } live = []; }
 
 /** 재생하기 전에 소리를 미리 받아 둔다 */
 let warmTimer;
@@ -189,7 +214,7 @@ export function warm() {
   warmTimer = setTimeout(() => {
     if (!S.project || !total(S.project)) return;
     const now = player.f / S.project.fps;
-    planNow().filter((part) => part.at + part.dur > now && part.at < now + 40).forEach(load);
+    planNow().filter((part) => part.at + part.dur > now && part.at < now + 30).forEach(load);
     if (!player.playing) ahead();
   }, 500);
 }
