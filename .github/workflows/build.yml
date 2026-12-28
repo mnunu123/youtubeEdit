@@ -18,20 +18,20 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: 윈도우 창에서 파일 골라 보기
+        run: node test/windows.js check
       - name: 시험
+        if: ${{ !cancelled() }} # 앞에서 하나가 틀려도 끝까지 가서 한 번에 다 본다. 틀린 것이 있으면 설치 파일은 올리지 않는다
         run: |
           npm ci --no-audit --no-fund
           npm test
         env:
           YOUTUBEEDIT_KEEP: check # 화면 시험이 잘못되면 그때의 화면을 남긴다
       - name: 진짜 Claude Code에 물려 보기
-        if: ${{ !cancelled() }} # 앞에서 하나가 틀려도 끝까지 가서 한 번에 다 본다. 틀린 것이 있으면 설치 파일은 올리지 않는다
+        if: ${{ !cancelled() }}
         run: |
           npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.358
           node test/real.js
-      - name: 윈도우 창에서 파일 골라 보기
-        if: ${{ !cancelled() }}
-        run: node test/windows.js check
       - name: Inno Setup 준비
         if: ${{ !cancelled() }}
         shell: pwsh
