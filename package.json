@@ -1,0 +1,27 @@
+{
+  "name": "youtubeedit",
+  "version": "0.1.0",
+  "private": true,
+  "description": "AI 에이전트들이 편집하는 모습을 실시간으로 보면서, 도중에 말로 고쳐 시키는 영상 편집 프로그램",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node server/main.js",
+    "test": "node --test --test-reporter=spec \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@napi-rs/canvas": "1.2.1"
+  },
+  "optionalDependencies": {
+    "ffmpeg-static": "5.3.0",
+    "onnxruntime-node": "1.31.1"
+  },
+  "devDependencies": {
+    "playwright-core": "1.66.1"
+  },
+  "allowScripts": {
+    "ffmpeg-static@5.3.0": true
+  }
+}

@@ -1,0 +1,70 @@
+name: 윈도우 설치 파일
+
+# 무료 사용 시간을 아끼려고 직접 누르거나 v로 시작하는 태그를 올릴 때만 돈다
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: 시험
+        run: |
+          npm ci --no-audit --no-fund
+          npm test
+      - name: 진짜 Claude Code에 물려 보기
+        run: |
+          npm install -g --no-audit --no-fund @anthropic-ai/claude-code@2.1.358
+          node test/real.js
+      - name: 윈도우 창에서 파일 골라 보기
+        run: node test/windows.js
+      - name: Inno Setup 준비
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup --no-progress -y }
+          Get-ChildItem "${env:ProgramFiles(x86)}\Inno Setup 6\Languages\Korean.isl"
+      - name: 만들기
+        shell: pwsh
+        run: ./windows/build.ps1
+      - name: 진짜 모델로 받아쓰기
+        run: dist\youtubeEdit\runtime\node.exe test\ear.js dist\youtubeEdit\app
+        shell: cmd
+      - name: 설치하고, 써 보고, 지우기
+        shell: pwsh
+        run: ./windows/check-install.ps1
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: youtubeEdit
+          path: |
+            dist/*.exe
+            dist/*.zip
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: 확인 기록
+          path: check/
+          if-no-files-found: ignore
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: |
+          gh run download "$GITHUB_RUN_ID" --name youtubeEdit --dir files --repo "$GITHUB_REPOSITORY"
+          gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --title "youtubeEdit ${GITHUB_REF_NAME#v}" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
