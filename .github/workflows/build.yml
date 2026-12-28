@@ -31,7 +31,7 @@ jobs:
           node test/real.js
       - name: 윈도우 창에서 파일 골라 보기
         if: ${{ !cancelled() }}
-        run: node test/windows.js
+        run: node test/windows.js check
       - name: Inno Setup 준비
         if: ${{ !cancelled() }}
         shell: pwsh
