@@ -48,7 +48,7 @@ export class Practice {
       live();
       const worker = crew.workers[role];
       const text = JSON.stringify(input);
-      if (/^(add_captions|edit_captions|set_title|add_clips)$/.test(name)) for (let i = 0; i < text.length; i += 26) { crew.drafting(worker, name, text.slice(0, i)); await rest(34); } else crew.drafting(worker, name, '');
+      if (/^(add_captions|edit_captions|set_title|add_clips)$/.test(name)) for (let i = 0; i < text.length; i += 26) { crew.drafting(worker, name, text.slice(0, i)); await rest(34); if (i + 26 >= text.length) crew.drafting(worker, name, text); } else crew.drafting(worker, name, '');
       const result = await crew.call(worker, name, input);
       live();
       if (result.wrong) throw new Error(`${name}: ${result.text}`);

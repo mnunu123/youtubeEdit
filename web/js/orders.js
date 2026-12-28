@@ -111,6 +111,16 @@ function Engine() {
   return html`<div class="notice"><b>Claude Code에 로그인해 주세요</b><span>로그인은 Claude Code 창에서 합니다. 이 프로그램은 로그인 정보를 읽지 않습니다.</span><div style=${{ display: 'flex', gap: '10px', alignItems: 'center' }}><button class="btn small" onClick=${() => post('/api/login').then(({ opened }) => { if (!opened) toast('터미널에서 claude auth login을 실행해 주세요.'); }, oops)}>로그인 창 열기</button><button class="link" onClick=${again} disabled=${busy}>로그인했습니다</button></div></div>`;
 }
 
+/** 말이 있는 영상을 넣었는데 받아쓰기 모델이 없을 때. 이것이 있어야 말을 보고 자르고 자막을 단다 */
+function Ears() {
+  use('gear', 'ear', 'project');
+  const needs = Object.entries(S.gear).some(([id, gear]) => gear.hearing === 'model' && S.project.media[id]);
+  if (!needs || S.ear.ready) return null;
+  const { step } = S.ear;
+  const going = step > 0 && step < 1;
+  return html`<div class="notice"><b>영상 속 말을 받아 적을 준비가 필요합니다</b><span>한 번만 239MB를 받으면, 그다음부터는 이 컴퓨터 안에서 받아 적습니다. 에이전트가 말을 읽고 자르고 자막을 맞추는 데 씁니다.</span>${going ? html`<div class="meter"><i style=${{ width: `${step * 100}%` }}></i></div>` : html`<div><button class="btn small" onClick=${() => post('/api/ear').then(() => set({ ear: { ...S.ear, step: 0.001 } }), oops)}>${icon('down')} 받기</button></div>`}</div>`;
+}
+
 // 말하는 칸 -------------------------------------------------------------------------
 
 function chipsNow() {
@@ -149,6 +159,7 @@ export function Orders() {
   const start = (line) => { write(line); requestAnimationFrame(() => box.current.focus()); };
   return html`<aside class="orders" aria-label="작업 지시">
     <${Engine} />
+    <${Ears} />
     <${Feed} write=${start} />
     <div class="write">
       ${chips.length > 0 && html`<div class="chips">${chips.map((chip) => html`<span class="chip" key=${chip.id}><span class="clip">${chip.text}</span><button onClick=${chip.off} aria-label=${`${chip.text} 빼기`}>${icon('close')}</button></span>`)}</div>`}

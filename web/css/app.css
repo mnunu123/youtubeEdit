@@ -242,6 +242,8 @@ input[type='color']::-webkit-color-swatch { border: 0; border-radius: 3px; }
 .notice .btn { background: var(--ink); color: var(--chalk); }
 .notice .btn:hover { background: #000; }
 .notice .link { color: #4C514D; }
+.notice .meter { background: rgb(27 30 29 / .16); }
+.notice .meter i { background: var(--ink); }
 
 /* 아래: 작업대(타임라인) */
 .bench { background: var(--bench); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }

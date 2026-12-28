@@ -13,6 +13,8 @@ const trouble = [];
 const wait = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
 const until = async (check, ms = 15000) => { const stop = Date.now() + ms; for (;;) { const got = await check(); if (got) return got; if (Date.now() > stop) return null; await wait(40); } };
 const now = () => app.studio.project;
+/** 서버에서 바뀐 것이 화면에도 다 왔을 때까지 기다린다. 사람의 손은 이보다 훨씬 느리다 */
+const synced = () => until(() => page.evaluate(async (rev) => (await import('/web/js/store.js')).S.rev === rev, app.studio.rev));
 const main = () => mainOf(now());
 const block = (id) => page.locator(`.block[data-id="${id}"]`);
 const drag = async (from, to) => { await page.mouse.move(...from); await page.mouse.down(); await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 5 }); await page.mouse.move(...to, { steps: 5 }); await page.mouse.up(); };
@@ -71,6 +73,7 @@ go('끌어서 자르고, 되돌린다', async () => {
   assert.ok(await until(() => main()[0].len < first.len), '다시 하기');
   await page.keyboard.press('Control+z');
   await until(() => main()[0].len === first.len);
+  await synced();
 });
 
 go('순서를 바꾸고, 나누고, 지운다', async () => {
@@ -80,14 +83,17 @@ go('순서를 바꾸고, 나누고, 지운다', async () => {
   assert.ok(await until(() => main()[2].id === ids[0]), main().map((clip) => clip.id).join(' '));
   await page.keyboard.press('Control+z');
   assert.ok(await until(() => main()[0].id === ids[0]));
+  await synced();
   const ruler = await page.locator('.ruler').boundingBox();
   await page.keyboard.press('Escape');
   await page.mouse.click(a.x + a.width / 2, ruler.y + 10);
   await page.keyboard.press('s');
   assert.ok(await until(() => main().length === ids.length + 1), 'S로 나누기');
+  await synced();
   await block(main()[1].id).click({ position: { x: 12, y: 40 } });
   await page.keyboard.press('Delete');
   assert.ok(await until(() => main().length === ids.length), 'Delete로 지우기');
+  await synced();
 });
 
 go('자막을 눌러 글을 고치고, 화면에서 끌어 옮긴다', async () => {

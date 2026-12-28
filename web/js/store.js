@@ -145,8 +145,11 @@ const HEARD = {
     }
     if (rev !== S.rev + 1 || mine > 0) { refresh(); return; }
     try {
-      const { project } = apply(before, op);
+      const { project, ids } = apply(before, op);
       if (op.type !== 'media.add' && op.type !== 'media.set') mark(before, project, by);
+      const plan = S.ghosts[by];
+      const placed = op.type === 'main.insert' ? op.clips.length : op.type === 'add' ? op.items.length : 0;
+      if (plan?.list && placed) S.ghosts = { ...S.ghosts, [by]: { ...plan, list: plan.list.slice(placed), after: plan.after && ids?.length ? ids.at(-1) : null } }; // 점선으로 보이던 것이 진짜로 놓였다
       set({ project, rev, undo: u, redo: r, select: S.select.filter((id) => project.items[id]) });
       tellEdit({ op, by, act, before, after: project, how });
     } catch { refresh(); }
@@ -178,7 +181,10 @@ export function connect() {
   line.onopen = () => { if (!first) refresh().catch(() => {}); first = false; set({ online: true }); };
   line.onerror = () => set({ online: false });
   for (const [type, work] of Object.entries(HEARD)) line.addEventListener(type, (event) => work(JSON.parse(event.data)));
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) document.title = 'youtubeEdit'; });
+  const name = () => { document.title = S.project ? `${S.project.name} - youtubeEdit` : 'youtubeEdit'; };
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) name(); });
+  watch(['project'], () => { if (!document.hidden) name(); });
+  name();
 }
 
 export const COLORS = { pd: '#FF9A3D', cut: '#F4546F', words: '#F7CE46', sound: '#53A4FF', art: '#3FC98B', check: '#B897F5' };

@@ -9,6 +9,7 @@ import { spread } from '../media/eyes.js';
 const PACE = { slow: 1100, normal: 560, fast: 90 }; // 첫 손놀림에 두는 틈(0.001초)
 const KIND = { 말: 'talk', 해설: 'tell', 제목: 'title' };
 const LANE = { 효과음: 'sfx', 목소리: 'voice', 음악: 'music' };
+const MOST = 15000; // 도구 하나가 돌려주는 글의 길이. 이보다 길면 Claude Code가 받지 못한다
 const none = (value) => (value === 'none' || value === 'cut' ? '' : value);
 const given = (object) => Object.fromEntries(Object.entries(object).filter(([, value]) => value !== undefined));
 const wait = (ms, signal) => new Promise((resolve) => {
@@ -178,7 +179,9 @@ export function chunk(speech, fps, most = 14, stop = () => Infinity) {
 const TOOLS = {
   async see_timeline(input, me) {
     await me.reach({ verb: 'read', spot: { kind: 'lanes' }, text: '타임라인 살펴보기' });
-    return { text: this.timeline(input) };
+    const text = this.timeline(input);
+    if (text.length <= MOST * 1.4) return { text };
+    return { text: `${text.slice(0, text.lastIndexOf('\n', MOST * 1.4))}\n(길어서 여기까지만 적었다. start와 end로 구간을 나눠서 다시 보라. 전체 ${this.S(total(this.p))}초)` };
   },
 
   async read_words({ media: id, from = 0, to = Infinity, detail = 'lines' }, me) {
@@ -188,12 +191,14 @@ const TOOLS = {
     const list = (detail === 'words' ? words.words : words.lines).filter((line) => line.to > from && line.from < to);
     const parts = Math.min(5, Math.ceil(list.length / 6));
     for (let i = 0; i < parts; i += 1) await me.reach({ verb: 'read', spot: { kind: 'words', id: media.id, from: list[Math.floor((i * list.length) / parts)]?.from ?? 0 }, text: `대본 읽기: ${short(list[Math.floor((i * list.length) / parts)]?.text, 14)}` });
-    if (detail === 'words') return { text: list.map((word) => `${word.from.toFixed(2)}~${word.to.toFixed(2)} ${word.text}`).join('\n') || '이 구간에는 말이 없다.' };
     let last = null;
+    let size = 0;
     const out = [];
     for (const line of list) {
-      if (last && line.from - last.to >= 0.8) out.push(`    (${(line.from - last.to).toFixed(1)}초 쉼)`);
+      if (size > MOST) { out.push(`(길어서 여기까지만 적었다. 전체는 ${media.dur.toFixed(0)}초다. 이어서 보려면 from을 ${line.from.toFixed(1)}로 해서 다시 부르라)`); break; }
+      if (detail !== 'words' && last && line.from - last.to >= 0.8) out.push(`    (${(line.from - last.to).toFixed(1)}초 쉼)`);
       out.push(`${line.from.toFixed(2)}~${line.to.toFixed(2)} ${line.text}`);
+      size += out.at(-1).length + 1;
       last = line;
     }
     return { text: out.join('\n') || '이 구간에는 말이 없다.' };

@@ -31,7 +31,7 @@ function Projects() {
   const [busy, turn] = useState(false);
   const load = () => call('GET', '/api/projects').then((got) => fill(got.list), oops);
   useEffect(() => { load(); }, []);
-  const work = async (job) => { turn(true); try { await job(); await refresh(); shut(); } catch (error) { oops(error); } turn(false); };
+  const work = async (job) => { if (S.crew.some((worker) => ['starting', 'thinking', 'working', 'waiting'].includes(worker.state)) && !window.confirm('에이전트가 일하는 중입니다. 다른 프로젝트를 열면 하던 일을 멈춥니다. 열까요?')) return; turn(true); try { await job(); await refresh(); shut(); } catch (error) { oops(error); } turn(false); };
   const drop = async (event, one) => { event.stopPropagation(); if (!window.confirm(`"${one.name}" 프로젝트를 지울까요? 원본 영상은 지워지지 않습니다. 지운 프로젝트는 되살릴 수 없습니다.`)) return; await call('DELETE', `/api/projects/${one.id}`).catch(oops); load(); };
   return html`<${Sheet} title="프로젝트">
     <div class="fields">

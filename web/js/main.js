@@ -52,6 +52,7 @@ function App() {
   }, []);
   useEffect(() => {
     const keys = (event) => {
+      if (event.isComposing) return; // 한글을 쓰는 중에 누른 글쇠는 글자의 것이다
       const typing = event.target.closest?.('input, textarea, select, [contenteditable]');
       const ctrl = event.ctrlKey || event.metaKey;
       const key = event.key.toLowerCase();

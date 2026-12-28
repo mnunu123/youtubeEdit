@@ -47,7 +47,7 @@ export class Claude {
     this.on = on;
     this.busy = false;
     this.words = '';
-    this.child = start(file, args, { cwd, env: { ENABLE_TOOL_SEARCH: 'false', MCP_TIMEOUT: '60000', MCP_TOOL_TIMEOUT: '21600000', CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...direct(), ...env } });
+    this.child = start(file, args, { cwd, env: { ENABLE_TOOL_SEARCH: 'false', MCP_TIMEOUT: '60000', MCP_TOOL_TIMEOUT: '21600000', MAX_MCP_OUTPUT_TOKENS: '80000', CLAUDE_CODE_ENABLE_FINE_GRAINED_TOOL_STREAMING: '1', CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1', ...direct(), ...env } });
     const out = new StringDecoder('utf8');
     let rest = '';
     this.child.stdout.on('data', (chunk) => {

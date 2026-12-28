@@ -50,6 +50,7 @@ export class App {
     await fsp.mkdir(this.dir, { recursive: true });
     await this.settings.load();
     await this.sounds.load();
+    await this.crew.load();
     if (this.settings.value.sfxDir) await this.sounds.scan(this.settings.value.sfxDir);
     const list = await this.studio.list();
     const last = list.find((item) => item.id === this.settings.value.last) ?? list[0];

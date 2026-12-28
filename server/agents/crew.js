@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { mainOf, total } from '../../shared/project.js';
 import { peekJson } from '../../shared/peek.js';
-import { writeJson } from '../store.js';
+import { readJson, writeJson } from '../store.js';
 import { Claude, argsFor } from './claude.js';
 import { toolsFor } from './tools.js';
 import { CREW, ROLES, briefing, roleOf, withView } from './words.js';
@@ -18,8 +18,9 @@ const DOING = {
   add_graphic: '그릴 것 정하는 중', find_sound: '소리 찾는 중', add_sound: '소리 고르는 중', adjust: '손볼 것 정하는 중', remove: '지울 것 고르는 중', set_frame: '화면 틀 정하는 중', check: '문제 찾는 중', undo_last: '되돌리는 중',
   assign: '일 나누는 중', wait_for: '보고 기다리는 중', ask_person: '물어볼 말 적는 중', make_film: '완성본 만드는 중',
 };
+const PLANS = new Set(['add_captions', 'add_clips', 'set_title']);
 const TEAM = ['assign', 'wait_for', 'ask_person', 'make_film'];
-const SLEEP = 15 * 60000; // 이만큼 쉬면 프로그램을 끄고, 다시 부르면 이어서 켠다
+const SLEEP = 6 * 60000; // 이만큼 쉬면 프로그램을 끄고, 다시 부르면 이어서 켠다
 const uuid = () => crypto.randomUUID();
 
 /** 화면 줄의 모양. 다른 담당이 바꿨는지 알아볼 때 쓴다 */
@@ -62,6 +63,16 @@ export class Crew {
     hands.onReach = (role, text) => { if (this.workers[role]) this.workers[role].doing = text; };
   }
 
+  /** 껐다가 다시 켜도 앞의 이야기를 이어 갈 수 있게, 프로젝트와 담당마다 나눈 대화의 번호를 적어 둔다 */
+  async load() {
+    this.sessions = await readJson(path.join(this.dir, 'desk', 'sessions.json'), {});
+  }
+
+  remember() {
+    const keep = Object.entries(this.sessions).slice(-300);
+    writeJson(path.join(this.dir, 'desk', 'sessions.json'), Object.fromEntries(keep)).catch(() => {});
+  }
+
   // 도구 창구 ------------------------------------------------------------------
 
   /** 표를 보고 누구인지 알아낸다 */
@@ -73,7 +84,7 @@ export class Crew {
   async call(worker, name, input, signal) {
     if (!worker.tools.some((tool) => tool.name === name)) return { text: `${name}은(는) ${CREW[worker.role].name} 담당의 도구가 아니다.`, wrong: true };
     const both = AbortSignal.any([signal ?? new AbortController().signal, worker.halt.signal]);
-    this.ghost(worker, null);
+    if (!PLANS.has(name)) this.ghost(worker, null); // 놓을 것을 점선으로 보여 준 도구는, 하나씩 놓는 동안 나머지 점선을 남겨 둔다
     try {
       let result;
       if (TEAM.includes(name)) result = await this[{ assign: 'assign', wait_for: 'waitFor', ask_person: 'askPerson', make_film: 'makeFilm' }[name]](worker, input ?? {}, both);
@@ -87,6 +98,8 @@ export class Crew {
     } catch (error) {
       if (!error.constructor || !['OpError', 'MediaError'].includes(error.constructor.name)) this.onTrouble?.(error);
       return { text: `못 했다: ${error.message}${error.hint ? ` ${error.hint}` : ''}${this.news(worker, name)}`, wrong: true };
+    } finally {
+      this.ghost(worker, null);
     }
   }
 
@@ -128,7 +141,7 @@ export class Crew {
   ears(worker, key, resume) {
     let last = 0;
     return {
-      ready: ({ session }) => { this.sessions[key] = session; if (worker.state === 'starting') worker.show('thinking', '생각하는 중'); },
+      ready: ({ session }) => { if (this.sessions[key] !== session) { this.sessions[key] = session; this.remember(); } if (worker.state === 'starting') worker.show('thinking', '생각하는 중'); },
       think: (text) => {
         if (worker.stopping) return;
         const line = text.split(/(?<=[.!?。])\s|\n/).map((part) => part.replace(/[*#`]/g, '').trim()).filter(Boolean).at(-1);
@@ -142,9 +155,9 @@ export class Crew {
         } else if (!done) worker.show('thinking', text.replace(/\s+/g, ' ').trim().slice(-46));
       },
       draft: (name, text, done) => {
-        if (done || worker.stopping) return;
+        if (worker.stopping || (done && !PLANS.has(name))) return;
         const now = Date.now();
-        if (text && now - last < 70) return;
+        if (text && !done && now - last < 70) return;
         last = now;
         this.drafting(worker, name, text);
       },
@@ -157,6 +170,7 @@ export class Crew {
         this.halted(worker);
         if (early) { // 지난 대화를 이어 붙이지 못했다. 새로 시작해서 같은 말을 다시 전한다
           delete this.sessions[key];
+          this.remember();
           const again = worker.last;
           if (again) this.deliver(worker, again.text, again).catch((error) => this.fell(worker, error.message, error.hint));
           return;
